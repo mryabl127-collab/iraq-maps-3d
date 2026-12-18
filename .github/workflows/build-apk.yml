@@ -1,0 +1,64 @@
+name: Build Android APK - Iraq Maps 3D
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  APP_VERSION: 1.0.0
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: oven-sh/setup-bun@v2
+      - name: Install dependencies
+        run: bun install
+      - name: Run tests
+        run: bunx vitest run src/lib
+      - name: Build the map screen
+        run: bunx vite build --config vite.mobile.config.ts
+      - name: Create Android project
+        run: |
+          bun add -d @capacitor/core@9.2.0 @capacitor/cli@9.2.0 @capacitor/android@9.2.0
+          bunx cap add android
+          node scripts/android-setup.mjs
+      - name: App icon
+        continue-on-error: true
+        run: npx --yes @capacitor/assets generate --android --assetPath resources --iconBackgroundColor '#0d1b2e' --iconBackgroundColorDark '#0d1b2e' --splashBackgroundColor '#0d1b2e' --splashBackgroundColorDark '#0d1b2e'
+      - name: Sync web files
+        run: bunx cap sync android
+      - name: Build APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+      - name: Name APK files
+        run: |
+          cd android/app/build/outputs/apk/debug
+          cp app-debug.apk IraqMaps3D.apk
+          cp app-debug.apk IraqMaps3D-v${APP_VERSION}.apk
+      - name: Publish release
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          DIR=android/app/build/outputs/apk/debug
+          if gh release view "v${APP_VERSION}" >/dev/null 2>&1; then
+            gh release upload "v${APP_VERSION}" $DIR/IraqMaps3D.apk $DIR/IraqMaps3D-v${APP_VERSION}.apk --clobber
+          else
+            gh release create "v${APP_VERSION}" $DIR/IraqMaps3D.apk $DIR/IraqMaps3D-v${APP_VERSION}.apk \
+              --title "Iraq Maps 3D Android v${APP_VERSION}" \
+              --notes "خريطة العراق مع 2D/3D، موقع الجهاز عبر GPS، وتنزيل خرائط المدن للعمل دون إنترنت. البحث الموسع وحساب المسارات يحتاجان اتصالاً."
+          fi
